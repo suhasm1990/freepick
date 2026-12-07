@@ -23,6 +23,7 @@ class CallResult:
     rate_limited: int = 0  # number of 429s hit while serving this call
     attempts: int = 0
     usage: dict[str, Any] = field(default_factory=dict)
+    cost_usd: float = 0.0
 
 
 class ProviderClient:
@@ -76,7 +77,9 @@ class ProviderClient:
 
     def _headers(self, idx: int) -> dict[str, str]:
         key = self.provider.keys[idx]
-        return {"Authorization": f"Bearer {key}"} if key and key.lower() != "none" else {}
+        if not key or key.lower() == "none":
+            return {}
+        return {"Authorization": f"Bearer {key}", **{h: key for h in self.spec.key_headers}}
 
     # ---- API ----------------------------------------------------------
     async def list_models(self) -> list[dict[str, Any]]:

@@ -4,7 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "41 8 * * 1"     # weekly full matrix, Monday 08:41 UTC
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run the full OS/Python matrix
+        type: boolean
+        default: true
+  workflow_call:           # release.yml runs the full matrix before publishing
+    inputs:
+      full:
+        type: boolean
+        default: true
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -26,30 +38,44 @@ jobs:
         run: uv run ruff format --check src tests
 
   test:
-    runs-on: ${{ matrix.os }}
+    # Every PR: oldest and newest supported Python. Pure-Python package, so the ends
+    # catch nearly everything; the middle versions run in test-full.
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-        include:
-          - os: macos-latest
-            python: "3.15"
-          - os: windows-latest
-            python: "3.15"
-          - os: ubuntu-latest
-            python: "3.15t"     # free-threaded build
+        python: ["3.10", "3.15"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --all-extras
-      - name: Unit + integration tests (coverage gate in pyproject)
-        run: uv run pytest -m "not selfeval" --cov=freepick --cov-report=term-missing --cov-fail-under=75
+      - name: Unit + integration tests (coverage gate)
+        run: uv run pytest -m "not selfeval" --cov=modelpick --cov-report=term-missing --cov-fail-under=75
+
+  test-full:
+    # Weekly, on demand, and before every release: everything else we support.
+    if: github.event_name == 'schedule' || inputs.full
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15t"]
+        include:
+          - {os: macos-latest, python: "3.15"}
+          - {os: windows-latest, python: "3.15"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked --all-extras
+      - run: uv run pytest
 
   selfeval:
-    # The quality gate: freepick evaluates fake models of KNOWN quality on every
+    # The quality gate: modelpick evaluates fake models of KNOWN quality on every
     # bundled example. A change that breaks grading, scoring, ranking, fallback
     # chains or data generation fails here, before it can be merged.
     runs-on: ubuntu-latest
@@ -75,10 +101,10 @@ jobs:
         run: |
           cd "$(mktemp -d)"
           uv venv -q && uv pip install -q "$GITHUB_WORKSPACE"/dist/*.whl
-          uv run --no-project freepick --version
-          uv run --no-project freepick init all --dir ex
-          uv run --no-project freepick gen ex/ev_charging.yaml --mode rules -n 10
-          uv run --no-project python -c "import freepick, freepick.testing; print('import ok')"
+          uv run --no-project modelpick --version
+          uv run --no-project modelpick init all --dir ex
+          uv run --no-project modelpick gen ex/ev_charging.yaml --mode rules -n 10
+          uv run --no-project python -c "import modelpick, modelpick.testing; print('import ok')"
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -87,10 +113,11 @@ jobs:
   all-green:
     # Single required check for branch protection on main.
     if: always()
-    needs: [lint, test, selfeval, package]
+    needs: [lint, test, test-full, selfeval, package]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every job to pass
+      - name: Require every job to pass (test-full may be skipped on PRs)
         run: |
           [ "${{ needs.lint.result }}" = success ] && [ "${{ needs.test.result }}" = success ] \
-            && [ "${{ needs.selfeval.result }}" = success ] && [ "${{ needs.package.result }}" = success ]
+            && [ "${{ needs.selfeval.result }}" = success ] && [ "${{ needs.package.result }}" = success ] \
+            && [[ "${{ needs.test-full.result }}" =~ ^(success|skipped)$ ]]

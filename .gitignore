@@ -8,7 +8,7 @@ build/
 htmlcov/
 .pytest_cache/
 .ruff_cache/
-.freepick/
-freepick-out/
+.modelpick/
+modelpick-out/
 .env
-freepick.yaml
+modelpick.yaml

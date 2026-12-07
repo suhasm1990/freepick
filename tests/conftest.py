@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-EXAMPLES = Path(str(resources.files("freepick") / "examples"))
+EXAMPLES = Path(str(resources.files("modelpick") / "examples"))
 
 
 @pytest.fixture
@@ -24,8 +24,22 @@ def _no_real_keys(monkeypatch, tmp_path):
         "GROQ_API_KEY",
         "CEREBRAS_API_KEY",
         "MISTRAL_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
     ]:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def _offline_price_catalog(monkeypatch):
+    """Tests never hit the real OpenRouter price catalog."""
+    from modelpick import pricing, service
+
+    async def empty(_transport=None):
+        return pricing.Catalog()
+
+    monkeypatch.setattr(service, "fetch_catalog", empty)

@@ -39,7 +39,7 @@ def register_grader(name: str) -> Callable[[GraderFn], GraderFn]:
             ok = len(output.split()) <= cfg.get("max", 100)
             return Grade(1.0 if ok else 0.0)
 
-    Third-party packages can expose graders through the `freepick.graders`
+    Third-party packages can expose graders through the `modelpick.graders`
     entry-point group (value: an importable function decorated like above).
     """
 
@@ -57,7 +57,7 @@ def _load_plugins() -> None:
     _PLUGINS_LOADED = True
     from importlib.metadata import entry_points
 
-    for ep in entry_points(group="freepick.graders"):
+    for ep in entry_points(group="modelpick.graders"):
         fn = ep.load()
         _REGISTRY.setdefault(ep.name, fn)
 
@@ -228,7 +228,7 @@ async def _g_json(ctx, cfg, output, ex):
         try:
             import jsonschema
         except ImportError as e:
-            raise RuntimeError("install freepick[schema] for JSON schema checks") from e
+            raise RuntimeError("install modelpick[schema] for JSON schema checks") from e
         try:
             jsonschema.validate(got, cfg["schema"])
         except jsonschema.ValidationError as e:

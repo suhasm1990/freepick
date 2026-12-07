@@ -1,4 +1,4 @@
-# freepick task file format
+# modelpick task file format
 
 A task is one YAML file. Paths inside it (python graders, labelers) are relative to the file.
 
@@ -11,7 +11,7 @@ params: {temperature: 0, max_tokens: 300}   # passed to /chat/completions
 grader: {type: json, fields: [intent]}      # default grader (examples may override)
 pass_threshold: 1.0                 # score >= this counts as a pass
 judge: provider/model               # optional: model for `judge` graders
-teacher: provider/model             # optional: default model for `freepick gen`
+teacher: provider/model             # optional: default model for `modelpick gen`
 models: [groq/x, nvidia/y]          # optional: fixed candidates instead of discovery
 examples:
   - input: user message             # or `messages: [{role, content}, ...]`
@@ -46,5 +46,5 @@ gen:                                # optional: rules-based data generation
 
 Model output is cleaned before grading: `<think>` blocks and wrapping code fences are removed.
 
-Add your own grader with `@freepick.graders.register_grader("name")` or the
-`freepick.graders` entry point.
+Add your own grader with `@modelpick.graders.register_grader("name")` or the
+`modelpick.graders` entry point.

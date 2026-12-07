@@ -1,4 +1,4 @@
-"""freepick command line."""
+"""modelpick command line."""
 
 from __future__ import annotations
 
@@ -48,13 +48,14 @@ def cmd_providers(args) -> int:
     provs = resolve_providers(load_config(args.config) if args.config else load_config())
     if not provs:
         _print(
-            "No API keys found. Set e.g. OPENROUTER_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, "
-            "GEMINI_API_KEY, CEREBRAS_API_KEY, MISTRAL_API_KEY (comma-separate multiple keys)."
+            "No API keys found. Free tiers: OPENROUTER_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, GEMINI_API_KEY, "
+            "CEREBRAS_API_KEY, MISTRAL_API_KEY. Paid: OPENAI_API_KEY, ANTHROPIC_API_KEY, DEEPSEEK_API_KEY "
+            "(comma-separate multiple keys)."
         )
         return 1
     for p in provs:
         print(
-            f"{p.name:<11} {len(p.keys)} key(s) {', '.join(mask(k) for k in p.keys):<30} "
+            f"{p.name:<11} {p.spec.tier:<6} {len(p.keys)} key(s) {', '.join(mask(k) for k in p.keys):<30} "
             f"rpm/key={p.spec.rpm:<4} {p.spec.base_url}"
         )
     return 0
@@ -63,17 +64,19 @@ def cmd_providers(args) -> int:
 async def _discover(args) -> int:
     svc = _service(args, quiet=True)
     try:
-        found, errors = await svc.discover(args.include, args.exclude, args.max_per_provider)
+        found, errors = await svc.discover(args.include, args.exclude, args.max_per_provider, _tiers(args))
     finally:
         await svc.aclose()
     if args.json:
-        print(json.dumps({"models": [m.ref for m in found], "errors": errors}, indent=2))
+        models = [{"ref": m.ref, "tier": m.tier, "price_per_1m": m.price} for m in found]
+        print(json.dumps({"models": models, "errors": errors}, indent=2))
     else:
         for m in found:
-            print(m.ref)
+            price = "" if m.tier == "free" else f"  ${m.price[0]:.2f} in / ${m.price[1]:.2f} out per 1M tokens"
+            print(f"{m.ref:<60} {m.tier:<5}{price}")
         for p, e in errors.items():
             _print(f"! {p}: {e[:150]}")
-        _print(f"{len(found)} free chat models")
+        _print(f"{len(found)} chat models ({'/'.join(_tiers(args))})")
     return 0
 
 
@@ -81,7 +84,7 @@ def cmd_init(args) -> int:
     names = EXAMPLES[args.example] if args.example != "all" else sum(EXAMPLES.values(), [])
     dest = Path(args.dir)
     dest.mkdir(parents=True, exist_ok=True)
-    pkg = resources.files("freepick") / "examples"
+    pkg = resources.files("modelpick") / "examples"
     for n in dict.fromkeys(names):
         target = dest / n
         if target.exists() and not args.force:
@@ -118,7 +121,7 @@ async def _gen(args) -> int:
         f"unreviewed {res['unreviewed']}, teacher disagreements {res['disagreements']})"
     )
     if res["unreviewed"]:
-        _print(f"Next: freepick review {args.task}")
+        _print(f"Next: modelpick review {args.task}")
     return 0
 
 
@@ -205,6 +208,9 @@ async def _run(args) -> int:
         chain_size=args.chain_size,
         out_root=Path(args.out),
         allow_unreviewed=args.allow_unreviewed,
+        tiers=_tiers(args),
+        budget_usd=args.budget,
+        optimize=args.optimize,
     )
     try:
         results = await svc.run_many(args.tasks, opts)
@@ -227,10 +233,21 @@ async def _run(args) -> int:
         print(f"{r['task']}  ·  {r['models_tested']} models tested")
         print(leaderboard_text(scores, top=10))
         print(f"\nBest: {r['best']}\nChain: {' → '.join(r['chain']) or 'none'}")
+        if "paid" in r.get("tiers", []):
+            bv = next((s for s in scores if s.ref == r.get("best_value")), None)
+            if bv:
+                print(f"Best value: {bv.ref} (${bv.cost_per_1k:.2f} per 1k calls, quality {bv.quality:.2f})")
+            print(f"Spent this run: ${r.get('spent_usd', 0):.4f}")
         print(f"Files: {r['files']['report']}  {r['files']['picked']}")
     for msg in gate_failures:
         print(f"GATE FAILED: {msg}")
     return 1 if gate_failures else code
+
+
+def _tiers(args) -> tuple[str, ...]:
+    if getattr(args, "paid", False) and getattr(args, "free", False):
+        return ("free", "paid")
+    return ("paid",) if getattr(args, "paid", False) else ("free",)
 
 
 def _gate(results: list[dict], fail_under: float | None) -> list[str]:
@@ -260,9 +277,9 @@ def cmd_export(args) -> int:
 
 
 def cmd_ask(args) -> int:
-    from .client import FreePick
+    from .client import ModelPick
 
-    fp = FreePick.load(args.picked, config=load_config(args.config) if args.config else None)
+    fp = ModelPick.load(args.picked, config=load_config(args.config) if args.config else None)
     text = fp.complete(args.input if args.input != "-" else sys.stdin.read())
     print(text)
     _print(f"(served by {fp.last_ref})")
@@ -285,9 +302,11 @@ def cmd_serve(args) -> int:
 
 # ------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="freepick", description="Find the best free LLM for YOUR task.")
-    p.add_argument("--version", action="version", version=f"freepick {__version__}")
-    p.add_argument("--config", help="path to freepick.yaml (default: ./freepick.yaml if present)")
+    p = argparse.ArgumentParser(
+        prog="modelpick", description="Find the best LLM for YOUR task: free models by default, --paid with a budget."
+    )
+    p.add_argument("--version", action="version", version=f"modelpick {__version__}")
+    p.add_argument("--config", help="path to modelpick.yaml (default: ./modelpick.yaml if present)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("providers", help="show providers with usable keys").set_defaults(fn=cmd_providers)
@@ -296,6 +315,8 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--include")
     d.add_argument("--exclude")
     d.add_argument("--max-per-provider", type=int)
+    d.add_argument("--free", action="store_true", help="free models (default)")
+    d.add_argument("--paid", action="store_true", help="paid models; with --free, list both")
     d.add_argument("--json", action="store_true")
     d.set_defaults(afn=_discover)
 
@@ -332,10 +353,19 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--min-quality", type=float, default=0.3, help="models below this never enter the chain")
     r.add_argument("--chain-size", type=int, default=3)
     r.add_argument("--concurrency", type=int, default=4, help="in-flight requests per provider")
-    r.add_argument("--out", default="freepick-out")
+    r.add_argument("--out", default="modelpick-out")
     r.add_argument("--no-cache", action="store_true")
     r.add_argument("--allow-unreviewed", action="store_true")
     r.add_argument("--json", action="store_true", help="machine-readable output for agents/CI")
+    r.add_argument("--free", action="store_true", help="free models (default)")
+    r.add_argument("--paid", action="store_true", help="paid models; with --free, compare both")
+    r.add_argument("--budget", type=float, default=1.0, help="hard cap in USD on paid spend (default 1.00)")
+    r.add_argument(
+        "--optimize",
+        choices=["quality", "value"],
+        default="quality",
+        help="value: put the cheapest model within 2 points of the best quality first",
+    )
     r.add_argument(
         "--fail-under",
         type=float,

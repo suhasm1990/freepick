@@ -1,6 +1,6 @@
 """OpenAI-compatible endpoint so any agent framework can use picked chains.
 
-    freepick serve freepick-out/*/picked.yaml --port 4141
+    modelpick serve modelpick-out/*/picked.yaml --port 4141
 
 Then point the OpenAI SDK, LangChain, LangGraph, Cline, etc. at
 http://127.0.0.1:4141/v1 with model="<task name>" (e.g. "ev-charging").
@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .client import FreePick, NoModelAvailable
+from .client import ModelPick, NoModelAvailable
 
 
 def build_app(picked_files: list[str | Path], config: dict[str, Any] | None = None, transport=None):
@@ -24,11 +24,11 @@ def build_app(picked_files: list[str | Path], config: dict[str, Any] | None = No
         from starlette.responses import JSONResponse, StreamingResponse
         from starlette.routing import Route
     except ImportError as e:
-        raise SystemExit("serve needs: uv tool install 'freepick[agents]'") from e
+        raise SystemExit("serve needs: uv tool install 'modelpick[agents]'") from e
 
-    pickers: dict[str, FreePick] = {}
+    pickers: dict[str, ModelPick] = {}
     for f in picked_files:
-        fp = FreePick.load(f, config=config, transport=transport)
+        fp = ModelPick.load(f, config=config, transport=transport)
         pickers[fp.picked["task"]] = fp
 
     async def models(_req: Request):
@@ -36,7 +36,7 @@ def build_app(picked_files: list[str | Path], config: dict[str, Any] | None = No
             {
                 "object": "list",
                 "data": [
-                    {"id": name, "object": "model", "owned_by": "freepick", "chain": fp.chain}
+                    {"id": name, "object": "model", "owned_by": "modelpick", "chain": fp.chain}
                     for name, fp in pickers.items()
                 ],
             }

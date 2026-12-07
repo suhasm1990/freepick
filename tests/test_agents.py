@@ -1,10 +1,10 @@
 import asyncio
 import json
 
-from freepick.dataset import load_task
-from freepick.mcp_server import build_server
-from freepick.service import EvalService
-from freepick.testing import FakeProvider
+from modelpick.dataset import load_task
+from modelpick.mcp_server import build_server
+from modelpick.service import EvalService
+from modelpick.testing import FakeProvider
 
 
 def _payload(result):
@@ -51,7 +51,7 @@ def test_mcp_parallel_jobs(examples_dir, tmp_path):
 def test_serve_openai_compatible(examples_dir, tmp_path):
     from starlette.testclient import TestClient
 
-    from freepick.serve import build_app
+    from modelpick.serve import build_app
 
     task = load_task(examples_dir / "health_intent.yaml")
     fake = FakeProvider.for_task(task)

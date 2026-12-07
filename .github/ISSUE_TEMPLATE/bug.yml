@@ -8,4 +8,4 @@ body:
     validations: {required: true}
   - type: input
     id: version
-    attributes: {label: freepick version, placeholder: freepick --version}
+    attributes: {label: modelpick version, placeholder: modelpick --version}

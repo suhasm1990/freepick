@@ -9,8 +9,8 @@ Three ways in:
           re-label each one; disagreements are flagged for review first.
   label   You bring real inputs (logs, chat history); teachers label them.
 
-All LLM-made examples land with `reviewed: false`. `freepick review` walks you
-through them; `freepick run` warns while any remain.
+All LLM-made examples land with `reviewed: false`. `modelpick review` walks you
+through them; `modelpick run` warns while any remain.
 """
 
 from __future__ import annotations

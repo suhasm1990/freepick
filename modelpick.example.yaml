@@ -1,5 +1,5 @@
-# Copy to freepick.yaml (git-ignored). Everything is optional: with no file,
-# freepick reads keys from env vars (OPENROUTER_API_KEY, NVIDIA_API_KEY, ...).
+# Copy to modelpick.yaml (git-ignored). Everything is optional: with no file,
+# modelpick reads keys from env vars (OPENROUTER_API_KEY, NVIDIA_API_KEY, ...).
 providers:
   openrouter:
     keys: ["${OPENROUTER_API_KEY}", "${OPENROUTER_API_KEY_2}"]   # rotated on 429

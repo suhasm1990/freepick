@@ -1,4 +1,4 @@
-# Known-quality fake models -> expected freepick behaviour. See test_selfeval.py.
+# Known-quality fake models -> expected modelpick behaviour. See test_selfeval.py.
 tasks: [ev_charging.yaml, health_intent.yaml, health_coach.yaml, text_to_sql.yaml]
 ev_rules: {n: 40, seed: 7, dataset_hash: d27138c81be60e96}
 _common: &common
@@ -28,3 +28,13 @@ per_task:
     quality: {fake/oracle: [0.85, 0.95], fake/wrong: [0.55, 0.65]}
     ranks_above:
       - [fake/oracle, fake/wrong]
+paid_mode:
+  task: health_intent.yaml
+  paid_only:
+    best_value: fakepaid/budget-pro
+    excluded: [fakepaid/unpriced]
+    cheaper_than: [[fakepaid/budget-pro, fakepaid/premium]]
+    max_spend_usd: 0.10
+  free_and_paid:
+    best_value: fake/oracle        # a free model that ties on quality is the best value
+    chain_first_when_value: fake/oracle

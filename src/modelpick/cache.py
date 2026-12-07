@@ -11,7 +11,7 @@ from typing import Any
 
 
 class Cache:
-    def __init__(self, path: str | Path = ".freepick/cache.sqlite", ttl_days: float = 7) -> None:
+    def __init__(self, path: str | Path = ".modelpick/cache.sqlite", ttl_days: float = 7) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.ttl = ttl_days * 86400

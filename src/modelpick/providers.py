@@ -2,7 +2,7 @@
 
 Every provider is treated as an OpenAI-compatible endpoint. Built-ins cover the
 popular free tiers; anything else (Ollama, vLLM, LM Studio, a company gateway)
-can be added as a custom provider in freepick.yaml.
+can be added as a custom provider in modelpick.yaml.
 """
 
 from __future__ import annotations
@@ -48,34 +48,56 @@ class ProviderSpec:
     is_free: Callable[[dict], bool] = _all_free
     headers: dict[str, str] = field(default_factory=dict)
     strip_model_prefix: str = ""  # e.g. Gemini lists "models/gemini-x"
+    tier: str = "free"  # free: key's free tier covers all models | paid | mixed: decided per model
+    key_headers: tuple[str, ...] = ()  # extra headers that carry the API key (e.g. x-api-key)
+    prices: dict[str, tuple[float, float]] = field(default_factory=dict)  # model -> ($/1M in, $/1M out)
+
+    def model_tier(self, model: dict[str, Any]) -> str:
+        if self.tier == "mixed":
+            return "free" if self.is_free(model) else "paid"
+        return self.tier
 
 
 BUILTIN: dict[str, ProviderSpec] = {
+    # ---- paid providers (used with --paid) ----
+    "openai": ProviderSpec("openai", "https://api.openai.com/v1", ("OPENAI_API_KEY",), rpm=60, tier="paid"),
+    "anthropic": ProviderSpec(
+        "anthropic",
+        "https://api.anthropic.com/v1",
+        ("ANTHROPIC_API_KEY",),
+        rpm=50,
+        tier="paid",
+        headers={"anthropic-version": "2023-06-01"},
+        key_headers=("x-api-key",),
+    ),
+    "deepseek": ProviderSpec("deepseek", "https://api.deepseek.com/v1", ("DEEPSEEK_API_KEY",), rpm=60, tier="paid"),
+    # ---- free tiers (default) ----
     "openrouter": ProviderSpec(
         "openrouter",
         "https://openrouter.ai/api/v1",
-        ("OPENROUTER_API_KEY", "FREEPICK_OPENROUTER_KEYS"),
+        ("OPENROUTER_API_KEY", "MODELPICK_OPENROUTER_KEYS"),
         rpm=20,
         is_free=_openrouter_free,
-        headers={"HTTP-Referer": "https://github.com/suhasm1990/freepick", "X-Title": "freepick"},
+        tier="mixed",
+        headers={"HTTP-Referer": "https://github.com/suhasm1990/modelpick", "X-Title": "modelpick"},
     ),
     "nvidia": ProviderSpec(
         "nvidia",
         "https://integrate.api.nvidia.com/v1",
-        ("NVIDIA_API_KEY", "NIM_API_KEY", "FREEPICK_NVIDIA_KEYS"),
+        ("NVIDIA_API_KEY", "NIM_API_KEY", "MODELPICK_NVIDIA_KEYS"),
         rpm=40,
     ),
-    "groq": ProviderSpec("groq", "https://api.groq.com/openai/v1", ("GROQ_API_KEY", "FREEPICK_GROQ_KEYS"), rpm=30),
+    "groq": ProviderSpec("groq", "https://api.groq.com/openai/v1", ("GROQ_API_KEY", "MODELPICK_GROQ_KEYS"), rpm=30),
     "cerebras": ProviderSpec(
-        "cerebras", "https://api.cerebras.ai/v1", ("CEREBRAS_API_KEY", "FREEPICK_CEREBRAS_KEYS"), rpm=30
+        "cerebras", "https://api.cerebras.ai/v1", ("CEREBRAS_API_KEY", "MODELPICK_CEREBRAS_KEYS"), rpm=30
     ),
     "mistral": ProviderSpec(
-        "mistral", "https://api.mistral.ai/v1", ("MISTRAL_API_KEY", "FREEPICK_MISTRAL_KEYS"), rpm=20
+        "mistral", "https://api.mistral.ai/v1", ("MISTRAL_API_KEY", "MODELPICK_MISTRAL_KEYS"), rpm=20
     ),
     "gemini": ProviderSpec(
         "gemini",
         "https://generativelanguage.googleapis.com/v1beta/openai",
-        ("GEMINI_API_KEY", "GOOGLE_API_KEY", "FREEPICK_GEMINI_KEYS"),
+        ("GEMINI_API_KEY", "GOOGLE_API_KEY", "MODELPICK_GEMINI_KEYS"),
         rpm=10,
         strip_model_prefix="models/",
     ),
@@ -84,7 +106,7 @@ BUILTIN: dict[str, ProviderSpec] = {
 
 def register_provider(spec: ProviderSpec) -> ProviderSpec:
     """Add or override a built-in provider. Packages can also expose a ProviderSpec
-    through the `freepick.providers` entry-point group."""
+    through the `modelpick.providers` entry-point group."""
     BUILTIN[spec.name] = spec
     return spec
 
@@ -99,7 +121,7 @@ def _load_plugins() -> None:
     _PLUGINS_LOADED = True
     from importlib.metadata import entry_points
 
-    for ep in entry_points(group="freepick.providers"):
+    for ep in entry_points(group="modelpick.providers"):
         obj = ep.load()
         spec = obj() if callable(obj) and not isinstance(obj, ProviderSpec) else obj
         BUILTIN.setdefault(spec.name, spec)
@@ -134,8 +156,8 @@ def _expand(value: Any) -> Any:
 
 
 def load_config(path: str | Path | None = None) -> dict[str, Any]:
-    """Load freepick.yaml (optional). Looks in CWD when path is None."""
-    candidates = [Path(path)] if path else [Path("freepick.yaml"), Path("freepick.yml")]
+    """Load modelpick.yaml (optional). Looks in CWD when path is None."""
+    candidates = [Path(path)] if path else [Path("modelpick.yaml"), Path("modelpick.yml")]
     for p in candidates:
         if p.exists():
             return _expand(yaml.safe_load(p.read_text()) or {})
@@ -147,7 +169,7 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
 def resolve_providers(config: dict[str, Any] | None = None, only: list[str] | None = None) -> list[Provider]:
     """Return providers that have at least one usable key.
 
-    Keys come from freepick.yaml (`providers.<name>.keys`) or the env vars in
+    Keys come from modelpick.yaml (`providers.<name>.keys`) or the env vars in
     the provider spec. Comma-separated env values give multiple keys, which are
     rotated when one hits a rate limit.
     """
@@ -158,7 +180,7 @@ def resolve_providers(config: dict[str, Any] | None = None, only: list[str] | No
 
     from dataclasses import replace
 
-    specs = {k: replace(v) for k, v in BUILTIN.items()}  # copies: config tweaks never leak
+    specs = {k: replace(v, prices=dict(v.prices)) for k, v in BUILTIN.items()}  # copies: config tweaks never leak
     for custom in config.get("custom_providers") or []:
         spec = ProviderSpec(
             name=custom["name"],
@@ -166,7 +188,10 @@ def resolve_providers(config: dict[str, Any] | None = None, only: list[str] | No
             env_keys=tuple(custom.get("env_keys", [])),
             rpm=int(custom.get("rpm", 60)),
             headers=custom.get("headers", {}),
+            tier=custom.get("tier", "free"),
         )
+        for model, pr in (custom.get("prices") or {}).items():
+            spec.prices[model] = (float(pr[0]), float(pr[1]))
         if custom.get("free_only_suffix"):
             suffix = custom["free_only_suffix"]
             spec.is_free = lambda m, s=suffix: m.get("id", "").endswith(s)
@@ -182,6 +207,8 @@ def resolve_providers(config: dict[str, Any] | None = None, only: list[str] | No
             continue
         if "rpm" in entry:
             spec.rpm = int(entry["rpm"])
+        if "tier" in entry:  # e.g. a paid Groq key: models get priced instead of treated as free
+            spec.tier = entry["tier"]
         keys = [k for k in (entry.get("keys") or []) if k]
         key_env = None
         if not keys:
@@ -190,6 +217,12 @@ def resolve_providers(config: dict[str, Any] | None = None, only: list[str] | No
                 if keys:
                     key_env = env
                     break
+        for ref, pr in (config.get("prices") or {}).items():
+            prov, _, model = ref.partition("/")
+            if prov == name:
+                spec.prices[model] = (float(pr[0]), float(pr[1]))
+        for model, pr in (entry.get("prices") or {}).items():
+            spec.prices[model] = (float(pr[0]), float(pr[1]))
         if keys:
             out.append(Provider(spec=spec, keys=keys, key_env=key_env))
     return out

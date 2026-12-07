@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from freepick.dataset import Example
-from freepick.graders import Grade, GradeContext, clean, extract_json, grade, grader_types, register_grader
+from modelpick.dataset import Example
+from modelpick.graders import Grade, GradeContext, clean, extract_json, grade, grader_types, register_grader
 
 
 def g(cfg, output, expected, **kw):

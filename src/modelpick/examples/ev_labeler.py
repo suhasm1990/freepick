@@ -1,6 +1,6 @@
 """Ground-truth labeler for the EV charging task.
 
-This is YOUR charging policy as code. freepick samples random situations,
+This is YOUR charging policy as code. modelpick samples random situations,
 renders them as text, and calls label() to get the exact expected answer, so
 you get hundreds of correct examples without hand-labeling. Edit the
 constants to match your charger and car.

@@ -8,7 +8,7 @@ repos:
   - repo: local
     hooks:
       - id: selfeval
-        name: freepick self-eval gate
+        name: modelpick self-eval gate
         entry: uv run pytest -m selfeval -q
         language: system
         pass_filenames: false

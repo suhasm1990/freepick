@@ -1,6 +1,6 @@
 import pytest
 
-from freepick.cli import main
+from modelpick.cli import main
 
 
 def test_init_copies_examples(tmp_path):
@@ -31,7 +31,7 @@ def test_missing_task_file_is_clean_error(capsys):
 
 
 def test_gate_logic():
-    from freepick.cli import _gate
+    from modelpick.cli import _gate
 
     ok = {"task": "t", "best": "a/b", "leaderboard": [{"ref": "a/b", "quality": 0.9}]}
     assert _gate([ok], None) == []
@@ -44,7 +44,7 @@ def test_version_matches_pyproject():
     tomllib = pytest.importorskip("tomllib")  # 3.11+
     from pathlib import Path
 
-    import freepick
+    import modelpick
 
     root = Path(__file__).resolve().parents[1]
-    assert tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"] == freepick.__version__
+    assert tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"] == modelpick.__version__

@@ -1,7 +1,7 @@
 """MCP server so agents can pick models, run evals in parallel and build datasets.
 
-    freepick mcp                         # stdio (Claude Code, Claude Desktop, Cursor)
-    freepick mcp --http --port 8765      # streamable HTTP
+    modelpick mcp                         # stdio (Claude Code, Claude Desktop, Cursor)
+    modelpick mcp --http --port 8765      # streamable HTTP
 
 Long evals run as background jobs: an agent can start several with
 `start_eval`, keep working, and poll `job_status` / `job_result`.
@@ -13,19 +13,24 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .client import FreePick
+from .client import ModelPick
 from .dataset import load_task
 from .providers import mask
 from .scoring import Weights
 from .service import EvalService, RunOptions, review_queue
 
-INSTRUCTIONS = """freepick benchmarks the free LLMs reachable with the user's API keys on a
+INSTRUCTIONS = """modelpick benchmarks the LLMs reachable with the user's API keys (free tiers by
+default; paid only when the user agrees to a budget) on a
 specific task, then serves the winner with fallback.
 
 Typical flow: list_providers -> (optional) generate_examples -> start_eval for one
 or more task files (they run in parallel) -> poll job_status -> job_result ->
 use ask(picked_file, input) or hand the chain to the user's app.
 Never print API keys. Task files are YAML; see describe_task_format."""
+
+
+def _tiers(tier: str) -> tuple[str, ...]:
+    return {"free": ("free",), "paid": ("paid",), "all": ("free", "paid")}[tier]
 
 
 def build_server(service: EvalService | None = None):
@@ -35,7 +40,7 @@ def build_server(service: EvalService | None = None):
         try:
             from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore
         except ImportError as e:
-            raise SystemExit("MCP support needs: uv tool install 'freepick[agents]'") from e
+            raise SystemExit("MCP support needs: uv tool install 'modelpick[agents]'") from e
 
     svc_holder: dict[str, EvalService] = {}
 
@@ -44,7 +49,7 @@ def build_server(service: EvalService | None = None):
             svc_holder["s"] = service or EvalService()
         return svc_holder["s"]
 
-    server = MCPServer(name="freepick", instructions=INSTRUCTIONS)
+    server = MCPServer(name="modelpick", instructions=INSTRUCTIONS)
 
     @server.tool()
     async def list_providers() -> dict[str, Any]:
@@ -63,11 +68,19 @@ def build_server(service: EvalService | None = None):
 
     @server.tool()
     async def discover_models(
-        include: str | None = None, exclude: str | None = None, max_per_provider: int | None = None
+        include: str | None = None,
+        exclude: str | None = None,
+        max_per_provider: int | None = None,
+        tier: str = "free",
     ) -> dict[str, Any]:
-        """List free chat models reachable with the configured keys. include/exclude are regexes on model id."""
-        found, errors = await svc().discover(include, exclude, max_per_provider)
-        return {"count": len(found), "models": [m.ref for m in found], "errors": errors}
+        """List chat models reachable with the configured keys. tier: free | paid | all.
+        include/exclude are regexes on model id. Paid models include $/1M token prices."""
+        found, errors = await svc().discover(include, exclude, max_per_provider, _tiers(tier))
+        return {
+            "count": len(found),
+            "models": [{"ref": m.ref, "tier": m.tier, "price_per_1m_tokens": m.price} for m in found],
+            "errors": errors,
+        }
 
     @server.tool()
     async def describe_task_format() -> str:
@@ -99,11 +112,16 @@ def build_server(service: EvalService | None = None):
         judge: str | None = None,
         weights: str = "0.7,0.2,0.1",
         chain_size: int = 3,
-        out_dir: str = "freepick-out",
+        out_dir: str = "modelpick-out",
         allow_unreviewed: bool = False,
+        tier: str = "free",
+        budget_usd: float = 1.0,
+        optimize: str = "quality",
     ) -> dict[str, Any]:
         """Start one background eval job per task file. All jobs run in parallel and share
-        rate-limit pacing. Returns job ids; poll job_status, then job_result."""
+        rate-limit pacing. tier: free | paid | all. budget_usd is a hard spend cap PER JOB
+        (paid models only); confirm it with the user before using paid tiers.
+        optimize: quality | value. Returns job ids; poll job_status, then job_result."""
         opts = RunOptions(
             models=models,
             include=include,
@@ -114,6 +132,9 @@ def build_server(service: EvalService | None = None):
             chain_size=chain_size,
             out_root=Path(out_dir),
             allow_unreviewed=allow_unreviewed,
+            tiers=_tiers(tier),
+            budget_usd=budget_usd,
+            optimize=optimize,
         )
         jobs = []
         for p in task_paths:
@@ -143,6 +164,8 @@ def build_server(service: EvalService | None = None):
     @server.tool()
     async def run_eval_now(
         task_path: str,
+        tier: str = "free",
+        budget_usd: float = 1.0,
         models: list[str] | None = None,
         max_per_provider: int = 5,
         judge: str | None = None,
@@ -152,7 +175,12 @@ def build_server(service: EvalService | None = None):
         return await svc().run_task(
             task_path,
             RunOptions(
-                models=models, max_per_provider=max_per_provider, judge=judge, allow_unreviewed=allow_unreviewed
+                models=models,
+                max_per_provider=max_per_provider,
+                judge=judge,
+                allow_unreviewed=allow_unreviewed,
+                tiers=_tiers(tier),
+                budget_usd=budget_usd,
             ),
         )
 
@@ -207,7 +235,7 @@ def build_server(service: EvalService | None = None):
     @server.tool()
     async def ask(picked_file: str, input: str) -> dict[str, Any]:
         """Send input through a picked chain (best model first, automatic fallback)."""
-        fp = FreePick.load(picked_file, config=svc().config, transport=svc().transport)
+        fp = ModelPick.load(picked_file, config=svc().config, transport=svc().transport)
         try:
             text = await fp.acomplete(input)
         finally:
@@ -215,7 +243,7 @@ def build_server(service: EvalService | None = None):
         return {"model": fp.last_ref, "output": text}
 
     @server.tool()
-    async def read_report(task_name: str, out_dir: str = "freepick-out") -> str:
+    async def read_report(task_name: str, out_dir: str = "modelpick-out") -> str:
         """Markdown report for a finished eval."""
         p = Path(out_dir) / task_name / "report.md"
         return p.read_text() if p.exists() else json.dumps({"error": f"{p} not found"})

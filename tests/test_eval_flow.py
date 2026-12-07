@@ -3,11 +3,11 @@ from pathlib import Path
 
 import yaml
 
-from freepick.client import FreePick, NoModelAvailable
-from freepick.dataset import load_task
-from freepick.report import export_env, export_litellm
-from freepick.service import EvalService, RunOptions
-from freepick.testing import FakeProvider
+from modelpick.client import ModelPick, NoModelAvailable
+from modelpick.dataset import load_task
+from modelpick.report import export_env, export_litellm
+from modelpick.service import EvalService, RunOptions
+from modelpick.testing import FakeProvider
 
 
 def run(task_paths, fake, **opts):
@@ -38,7 +38,7 @@ def test_ranking_and_outputs(examples_dir, tmp_path):
     assert "fake/oracle" in Path(res["files"]["report"]).read_text()
     lite = yaml.safe_load(export_litellm(picked))
     assert lite["model_list"][0]["litellm_params"]["model"] == "openai/oracle"
-    assert "FREEPICK_MODEL=oracle" in export_env(picked)
+    assert "MODELPICK_MODEL=oracle" in export_env(picked)
 
 
 def test_unreviewed_blocks_run(examples_dir, tmp_path):
@@ -61,10 +61,10 @@ def test_client_falls_back(examples_dir):
     task = load_task(examples_dir / "health_intent.yaml")
     fake = FakeProvider.for_task(task)
     picked = {"task": "t", "system": task.system, "params": {}, "chain": [{"ref": "fake/dead"}, {"ref": "fake/oracle"}]}
-    fp = FreePick(picked, config=fake.config(), transport=fake.transport())
+    fp = ModelPick(picked, config=fake.config(), transport=fake.transport())
     out = fp.complete(task.examples[0].input)
     assert fp.last_ref == "fake/oracle" and "create_training_plan" in out
-    only_dead = FreePick({**picked, "chain": [{"ref": "fake/dead"}]}, config=fake.config(), transport=fake.transport())
+    only_dead = ModelPick({**picked, "chain": [{"ref": "fake/dead"}]}, config=fake.config(), transport=fake.transport())
     try:
         only_dead.complete("hi")
         raise AssertionError("expected failure")
@@ -73,8 +73,8 @@ def test_client_falls_back(examples_dir):
 
 
 def test_speed_score_ignores_jitter_but_sees_real_slowness():
-    from freepick.runner import ExampleResult, ModelRun
-    from freepick.scoring import score_runs
+    from modelpick.runner import ExampleResult, ModelRun
+    from modelpick.scoring import score_runs
 
     def run(ref, lat):
         return ModelRun(ref, results=[ExampleResult("e", True, 1.0, "", "x", lat, 0)])

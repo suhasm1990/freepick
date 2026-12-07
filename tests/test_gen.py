@@ -1,9 +1,9 @@
 import asyncio
 
-from freepick.dataset import load_task
-from freepick.gen import gen_draft, gen_rules, read_inputs
-from freepick.service import EvalService
-from freepick.testing import FakeProvider
+from modelpick.dataset import load_task
+from modelpick.gen import gen_draft, gen_rules, read_inputs
+from modelpick.service import EvalService
+from modelpick.testing import FakeProvider
 
 
 def test_rules_generation_is_deterministic_and_correct(examples_dir):
@@ -23,7 +23,7 @@ def test_labeler_rules():
     import importlib.util
     from importlib import resources
 
-    path = resources.files("freepick") / "examples" / "ev_labeler.py"
+    path = resources.files("modelpick") / "examples" / "ev_labeler.py"
     spec = importlib.util.spec_from_file_location("ev_labeler", str(path))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

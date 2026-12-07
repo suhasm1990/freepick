@@ -1,9 +1,9 @@
 """Fake OpenAI-compatible provider with models of known quality.
 
-Used by freepick's own CI self-eval and handy for users who want to test task
+Used by modelpick's own CI self-eval and handy for users who want to test task
 files, graders or agent code without spending quota:
 
-    from freepick.testing import FakeProvider
+    from modelpick.testing import FakeProvider
     fake = FakeProvider.for_task(task)          # answers come from task.examples
     svc = EvalService(fake.config(), transport=fake.transport(), use_cache=False)
 
@@ -14,6 +14,11 @@ Model ids encode behaviour:
   flaky             first call per input gets 429, then correct
   wrong             always a wrong answer
   dead              404 on every chat call
+
+Paid models live on a second provider (`<name>paid`, tier: paid):
+  premium           always correct, $10 / $30 per 1M tokens
+  budget-pro        always correct, $0.20 / $0.60 per 1M tokens
+  unpriced          always correct, no price anywhere (modelpick must skip it)
 """
 
 from __future__ import annotations
@@ -28,8 +33,14 @@ from typing import Any
 import httpx
 
 from .dataset import Task
+from .providers import BUILTIN
 
 DEFAULT_MODELS = ["oracle", "noisy-70", "slow", "flaky", "wrong", "dead"]
+DEFAULT_PAID: dict[str, tuple[float, float] | None] = {
+    "premium": (10.0, 30.0),
+    "budget-pro": (0.2, 0.6),
+    "unpriced": None,
+}
 
 
 def _bucket(text: str) -> int:
@@ -40,6 +51,7 @@ def _bucket(text: str) -> int:
 class FakeProvider:
     answers: dict[str, Any]  # user input -> expected
     models: list[str] = field(default_factory=lambda: list(DEFAULT_MODELS))
+    paid: dict[str, tuple[float, float] | None] = field(default_factory=lambda: dict(DEFAULT_PAID))
     name: str = "fake"
     slow_delay: float = 0.05
     judge_score: int = 8
@@ -54,13 +66,20 @@ class FakeProvider:
         return cls(answers=answers, **kw)
 
     def config(self, rpm: int = 6000) -> dict[str, Any]:
+        paid_provider = {
+            "name": f"{self.name}paid",
+            "base_url": "http://fakepaid.local/v1",
+            "keys": ["fake-paid-key"],
+            "rpm": rpm,
+            "tier": "paid",
+            "prices": {m: list(p) for m, p in self.paid.items() if p},
+        }
         return {
             "custom_providers": [
-                {"name": self.name, "base_url": "http://fake.local/v1", "keys": ["fake-key"], "rpm": rpm}
+                {"name": self.name, "base_url": "http://fake.local/v1", "keys": ["fake-key"], "rpm": rpm},
+                paid_provider,
             ],
-            "providers": {
-                n: {"enabled": False} for n in ("openrouter", "nvidia", "groq", "cerebras", "mistral", "gemini")
-            },
+            "providers": {n: {"enabled": False} for n in tuple(BUILTIN)},
         }
 
     def refs(self) -> list[str]:
@@ -82,10 +101,10 @@ class FakeProvider:
 
     async def _handle(self, request: httpx.Request) -> httpx.Response:
         self.calls += 1
+        is_paid_host = request.url.host.startswith("fakepaid")
         if request.url.path.endswith("/models"):
-            return httpx.Response(
-                200, json={"data": [{"id": m} for m in self.models] + [{"id": "text-embedding-fake"}]}
-            )
+            ids = list(self.paid) if is_paid_host else self.models
+            return httpx.Response(200, json={"data": [{"id": m} for m in ids] + [{"id": "text-embedding-fake"}]})
         body = json.loads(request.content)
         model = body["model"]
         user = next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user"), "")
@@ -111,6 +130,9 @@ class FakeProvider:
             return _ok(json.dumps([self.answers.get(x, {"label": "L0" if agree else "L9"}) for x in inputs]))
 
         expected = self.answers.get(user)
+        prompt_tokens = sum(len(str(m.get("content", ""))) for m in body["messages"]) // 4 + 1
+        if model in self.paid:
+            return _ok(self._render(expected), prompt_tokens)
         if model == "dead":
             return httpx.Response(404, json={"error": "model not found"})
         if model == "flaky" and user not in self._seen:
@@ -130,11 +152,11 @@ class FakeProvider:
         )
 
 
-def _ok(content: str) -> httpx.Response:
+def _ok(content: str, prompt_tokens: int = 10) -> httpx.Response:
     return httpx.Response(
         200,
         json={
             "choices": [{"message": {"role": "assistant", "content": content}}],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": len(content) // 4 + 1},
         },
     )

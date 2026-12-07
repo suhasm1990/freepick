@@ -20,10 +20,10 @@ class NoModelAvailable(RuntimeError):
     pass
 
 
-class FreePick:
+class ModelPick:
     """Calls the best model for a task and falls back down the chain.
 
-    pick = FreePick.load("out/ev-charging/picked.yaml")
+    pick = ModelPick.load("out/ev-charging/picked.yaml")
     text = pick.complete("Solar 4.2 kW, house 1.1 kW, car 38%, leave 07:30 ...")
     """
 
@@ -38,7 +38,7 @@ class FreePick:
         self.picked = picked
         self.chain = [s["ref"] for s in picked.get("chain", [])]
         if not self.chain:
-            raise NoModelAvailable("picked file has an empty chain; re-run `freepick run`")
+            raise NoModelAvailable("picked file has an empty chain; re-run `modelpick run`")
         self.system = picked.get("system", "")
         self.params = picked.get("params", {})
         self.cooldown_s = cooldown_s
@@ -49,7 +49,7 @@ class FreePick:
         self.last_ref: str | None = None
 
     @classmethod
-    def load(cls, path: str | Path, **kw: Any) -> FreePick:
+    def load(cls, path: str | Path, **kw: Any) -> ModelPick:
         return cls(yaml.safe_load(Path(path).read_text()), **kw)
 
     def _client(self, provider: str) -> ProviderClient | None:

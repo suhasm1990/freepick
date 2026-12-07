@@ -39,6 +39,9 @@ class ModelScore:
     composite: float = 0.0
     eligible: bool = True
     note: str = ""
+    tier: str = "free"
+    cost_per_1k: float = 0.0  # USD per 1,000 calls at this task's typical size
+    spent_usd: float = 0.0  # real spend in this run (cache hits cost nothing)
 
     def to_dict(self) -> dict[str, Any]:
         return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in asdict(self).items()}
@@ -80,6 +83,9 @@ def score_runs(
                 p50_latency=_pct(lat, 50),
                 p95_latency=_pct(lat, 95),
                 note=run.note,
+                tier=run.tier,
+                cost_per_1k=(sum(r.cost_usd for r in oks) / len(oks) * 1000) if oks else 0.0,
+                spent_usd=sum(r.cost_usd for r in res if not r.cached),
             )
         )
 
@@ -102,10 +108,29 @@ def score_runs(
     return sorted(scores, key=lambda s: (s.eligible, s.composite, s.quality), reverse=True)
 
 
-def build_chain(scores: list[ModelScore], size: int = 3, diversify: bool = True) -> list[ModelScore]:
-    """Top `size` eligible models; guarantees a second provider when one exists,
-    so a single provider outage or quota reset can't take the whole chain down."""
+def best_value(scores: list[ModelScore], margin: float = 0.02) -> ModelScore | None:
+    """Cheapest eligible model whose quality is within `margin` of the best quality."""
     eligible = [s for s in scores if s.eligible]
+    if not eligible:
+        return None
+    top = max(s.quality for s in eligible)
+    near = [s for s in eligible if s.quality >= top - margin]
+    return min(near, key=lambda s: (s.cost_per_1k, -s.composite))
+
+
+def build_chain(
+    scores: list[ModelScore],
+    size: int = 3,
+    diversify: bool = True,
+    optimize: str = "quality",
+    margin: float = 0.02,
+) -> list[ModelScore]:
+    """Top `size` eligible models; guarantees a second provider when one exists,
+    so a single provider outage or quota reset can't take the whole chain down.
+    optimize="value" puts the best-value model first."""
+    eligible = [s for s in scores if s.eligible]
+    if optimize == "value" and (bv := best_value(scores, margin)):
+        eligible = [bv] + [s for s in eligible if s is not bv]
     chain = eligible[:size]
     if diversify and chain and len({s.provider for s in chain}) == 1:
         other = next((s for s in eligible[size:] if s.provider != chain[0].provider), None)

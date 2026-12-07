@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -14,6 +15,7 @@ from .dataset import Task
 from .discovery import ModelRef
 from .graders import Grader
 from .llm import CallResult, ProviderClient
+from .pricing import Budget, PriceBook, estimate_tokens
 from .providers import Provider
 
 
@@ -28,12 +30,14 @@ class ExampleResult:
     rate_limited: int
     error: str = ""
     cached: bool = False
+    cost_usd: float = 0.0
 
 
 @dataclass
 class ModelRun:
     ref: str
     status: str = "ok"  # ok | unavailable | skipped
+    tier: str = "free"
     note: str = ""
     results: list[ExampleResult] = field(default_factory=list)
 
@@ -42,6 +46,10 @@ class ModelRun:
 
 
 ProgressFn = Callable[[str], None]
+
+# Budget for the run in progress. A context variable (not a Runner attribute) so that
+# parallel runs, e.g. several MCP jobs, each keep their own cap on the shared runner.
+current_budget: contextvars.ContextVar[Budget | None] = contextvars.ContextVar("modelpick_budget", default=None)
 
 
 class Runner:
@@ -63,6 +71,7 @@ class Runner:
         self.cache = cache
         self.judge_ref = judge_ref
         self.progress = progress or (lambda _msg: None)
+        self.pricebook = PriceBook()
 
     async def aclose(self) -> None:
         await asyncio.gather(*(c.aclose() for c in self.clients.values()))
@@ -75,7 +84,26 @@ class Runner:
         k = Cache.key(ref, messages, params) if self.cache else ""
         if self.cache and (hit := self.cache.get(k)):
             return CallResult(**hit), True
-        res = await client.chat(m.model, messages, **params)
+        paid = self.pricebook.tier(ref) == "paid"
+        budget = current_budget.get()
+        est_in = estimate_tokens(" ".join(str(x.get("content", "")) for x in messages))
+        reserve = 0.0
+        if paid:
+            if self.pricebook.price(ref) is None:
+                return CallResult(ok=False, error="no price known for paid model; add it under prices:"), False
+            if budget is not None:
+                reserve = self.pricebook.cost(ref, {}, est_in, int(params.get("max_tokens") or 1024))
+                if not budget.try_reserve(reserve):
+                    return CallResult(ok=False, error=f"budget ${budget.limit_usd:.2f} reached"), False
+        try:
+            res = await client.chat(m.model, messages, **params)
+        finally:
+            if reserve and budget is not None:
+                budget.release(reserve)
+        if paid and res.status is not None:  # a request reached the provider: count it
+            res.cost_usd = self.pricebook.cost(ref, res.usage, est_in, estimate_tokens(res.text))
+            if budget is not None:
+                budget.add(res.cost_usd)
         if self.cache and res.ok:
             self.cache.put(k, asdict(res))
         return res, False
@@ -99,9 +127,13 @@ class Runner:
     async def _run_example(self, grader: Grader, task: Task, ref: str, ex) -> ExampleResult:
         res, cached = await self.call(ref, task.messages_for(ex), task.params)
         if not res.ok:
-            return ExampleResult(ex.id, False, 0.0, "", "", res.latency_s, res.rate_limited, res.error, cached)
+            return ExampleResult(
+                ex.id, False, 0.0, "", "", res.latency_s, res.rate_limited, res.error, cached, res.cost_usd
+            )
         g = await grader.grade(task.grader_for(ex), res.text, ex)
-        return ExampleResult(ex.id, True, g.score, g.reason, res.text, res.latency_s, res.rate_limited, "", cached)
+        return ExampleResult(
+            ex.id, True, g.score, g.reason, res.text, res.latency_s, res.rate_limited, "", cached, res.cost_usd
+        )
 
     async def run(self, task: Task, refs: list[str], *, probe: int = 2, judge_ref: str | None = None) -> list[ModelRun]:
         """Probe each model with `probe` examples; drop dead ones; then run the rest."""
@@ -111,7 +143,7 @@ class Runner:
             judge=self._judge_fn(judge_ref) if judge_ref else None,
         )
         probe_set, rest = task.examples[:probe], task.examples[probe:]
-        runs = {ref: ModelRun(ref) for ref in refs}
+        runs = {ref: ModelRun(ref, tier=self.pricebook.tier(ref)) for ref in refs}
 
         async def probe_model(ref: str) -> None:
             run = runs[ref]
