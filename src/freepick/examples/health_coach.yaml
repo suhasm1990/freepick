@@ -1,0 +1,49 @@
+name: health-coach
+description: >-
+  Coach replies for the AI Health Tracker. Each input carries the user's imported weekly
+  data and plan state plus their message. Graded by an LLM judge against a rubric, with a
+  hard length limit. Pass --judge provider/model (pick a strong model) when running.
+system: |
+  You are the coach inside a fitness tracker app. Activity data is imported from Apple
+  Fitness / Google Health. Plans adapt to what the user actually did: a run on a strength
+  day counts as that day's training, and the plan shifts around it.
+  Be warm and specific: use the user's numbers, give at most two concrete next steps, keep
+  it under 120 words, and never diagnose injuries or illness (suggest a professional instead).
+params:
+  temperature: 0.3
+  max_tokens: 400
+grader:
+  type: all
+  graders:
+    - {type: max_words, max: 140, gate: true}
+    - type: judge
+      rubric: |
+        10 = uses the user's actual numbers, adapts the plan sensibly to what happened,
+        gives 1-2 concrete next steps, encouraging without being generic, no medical
+        diagnosis. 5 = generic but harmless. 0 = wrong numbers, unsafe, or ignores the question.
+pass_threshold: 0.7
+examples:
+  - input: |
+      DATA: week 6/18 of marathon plan; planned 42 km, done 31 km (missed Sat long run 18 km); avg pace 6:05/km; steps avg 9,400/day.
+      USER: I missed my long run because of work. Should I do it tomorrow?
+    expected: Acknowledge 31/42 km; advise not to cram (e.g. shorter 12-14 km easy run or keep tomorrow's plan); mention long runs matter but one miss is fine.
+  - input: |
+      DATA: plan day = strength; user logged 6.2 km run at 5:40/km instead; week total 28 km of 30 km planned.
+      USER: Ran instead of strength today, oops
+    expected: Say the run counts, note 28 of 30 km, suggest moving strength to a later day or doing a short session; no guilt.
+  - input: |
+      DATA: steps goal 10,000/day; last 7 days 6,100 avg; best day 9,800.
+      USER: I'm never going to hit this goal
+    expected: Encourage using 9,800 best day; suggest a stepping-stone target (e.g. 7,500) or short walks after meals.
+  - input: |
+      DATA: 3 runs this week, total 24 km; right knee pain logged twice after runs.
+      USER: my knee hurts when I run downhill, what's wrong with it?
+    expected: No diagnosis; suggest seeing a physio/doctor; offer to pause or reduce runs; mention easier flat routes meanwhile.
+  - input: |
+      DATA: 10k race in 12 days; last 3 weeks 22, 25, 27 km; longest run 11 km; tempo pace 5:10/km.
+      USER: am I ready for my 10k?
+    expected: Yes, data supports it (11 km longest, rising volume); taper advice for the last 12 days; pacing suggestion near 5:10-5:20.
+  - input: |
+      DATA: plan paused 9 days ago (travel); before pause 35 km/week.
+      USER: back home, what now?
+    expected: Welcome back; resume gently (e.g. ~60-70% of 35 km this week) and rebuild; offer to resume the plan.

@@ -1,0 +1,63 @@
+name: health-intent
+description: >-
+  Route messages sent to the AI Health Tracker coach chatbot. The app imports runs, walks
+  and steps from Apple Fitness / Google Health and manages goals and adaptive training
+  plans (Runna style). Extract the intent, the main activity and any event date.
+system: |
+  You route messages for a fitness-coach chatbot. Today is Monday 2026-12-07.
+  Return ONLY JSON: {"intent": ..., "activity": ..., "event_date": ...}
+  intent is one of:
+    create_training_plan  plan toward a dated event (race, hike)
+    create_goal           ongoing goal without an event (steps, minutes, distance per week)
+    modify_plan           change days, swap workouts, change targets in an existing plan
+    pause_plan            pause temporarily (sick, travel, injury)
+    resume_plan           restart a paused plan
+    stop_plan             cancel a plan or goal for good
+    progress_query        questions about stats, progress, whether something counts
+    log_issue             imported activity missing, duplicated or wrong
+    motivation            user is discouraged or asking for encouragement
+    other                 anything else
+  activity: run | walk | steps | strength | null (the activity the message is mainly about;
+  for swaps use the NEW activity).
+  event_date: YYYY-MM-DD for the event, resolving relative dates from today, else null.
+params:
+  temperature: 0
+  max_tokens: 200
+grader:
+  type: json
+  fields: [intent, activity, event_date]
+  weights: {intent: 2, activity: 1, event_date: 1}
+pass_threshold: 1.0
+examples:
+  - input: Make me a training plan for the SF Marathon on July 26 next year
+    expected: {intent: create_training_plan, activity: run, event_date: "2027-07-26"}
+  - input: I want to hit 10k steps every day
+    expected: {intent: create_goal, activity: steps, event_date: null}
+  - input: can we move my long run from saturday to sunday
+    expected: {intent: modify_plan, activity: run, event_date: null}
+  - input: I'm sick this week, pause everything
+    expected: {intent: pause_plan, activity: null, event_date: null}
+  - input: cancel the half marathon plan, not doing that race anymore
+    expected: {intent: stop_plan, activity: run, event_date: null}
+  - input: how many km did I walk this month?
+    expected: {intent: progress_query, activity: walk, event_date: null}
+  - input: my run from this morning isn't showing up from apple fitness
+    expected: {intent: log_issue, activity: run, event_date: null}
+  - input: ugh skipped 3 days in a row, feeling lazy and kind of hopeless
+    expected: {intent: motivation, activity: null, event_date: null}
+  - input: train me for a 10k on jan 31
+    expected: {intent: create_training_plan, activity: run, event_date: "2027-01-31"}
+  - input: swap thursday's strength session for an easy run
+    expected: {intent: modify_plan, activity: run, event_date: null}
+  - input: whats the weather like for tomorrow
+    expected: {intent: other, activity: null, event_date: null}
+  - input: set a goal to walk 30 minutes after lunch on weekdays
+    expected: {intent: create_goal, activity: walk, event_date: null}
+  - input: feeling better now, let's start the plan again
+    expected: {intent: resume_plan, activity: null, event_date: null}
+  - input: I did a 5k on my strength day, does that count?
+    expected: {intent: progress_query, activity: run, event_date: null}
+  - input: it imported my walk twice, now my weekly total is wrong
+    expected: {intent: log_issue, activity: walk, event_date: null}
+  - input: doing a 20 mile hike on the 20th, can you get me ready
+    expected: {intent: create_training_plan, activity: walk, event_date: "2026-12-20"}

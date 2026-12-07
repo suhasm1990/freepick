@@ -1,0 +1,14 @@
+name: Provider request
+description: Ask for a new free-tier LLM provider
+labels: [provider]
+body:
+  - type: input
+    id: name
+    attributes: {label: Provider name, placeholder: e.g. SambaNova}
+    validations: {required: true}
+  - type: input
+    id: base_url
+    attributes: {label: OpenAI-compatible base URL, placeholder: "https://api.example.com/v1"}
+  - type: textarea
+    id: free
+    attributes: {label: How do free models / free tier work there?}

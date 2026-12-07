@@ -1,0 +1,36 @@
+name: freepick eval
+description: >-
+  Evaluate free LLMs on your task files in CI. Fails the build when the best model's
+  quality drops below a threshold, so prompt or task changes can't silently regress.
+branding: {icon: check-circle, color: green}
+inputs:
+  tasks:
+    description: Space-separated task files
+    required: true
+  fail-under:
+    description: Minimum quality (0-1) for the best model
+    default: "0.8"
+  args:
+    description: Extra arguments for `freepick run` (e.g. --models groq/x,nvidia/y --judge ...)
+    default: ""
+  version:
+    description: freepick version spec
+    default: "freepick[schema]"
+outputs:
+  results:
+    description: Path to the JSON results
+    value: freepick-out/results.json
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    - shell: bash
+      run: |
+        set -o pipefail
+        uvx --from "${{ inputs.version }}" freepick run ${{ inputs.tasks }} \
+          --fail-under ${{ inputs.fail-under }} --out freepick-out ${{ inputs.args }} --json \
+          | tee freepick-out.json
+        mkdir -p freepick-out && mv freepick-out.json freepick-out/results.json
+    - shell: bash
+      if: always()
+      run: cat freepick-out/*/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true

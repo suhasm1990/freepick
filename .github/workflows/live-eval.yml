@@ -1,0 +1,47 @@
+name: Live eval (real free models)
+
+# Runs the bundled examples against real providers with repo secrets.
+# Never runs on pull requests, so forks can't read keys. Results are uploaded
+# as an artifact and summarized so maintainers see when free models change.
+on:
+  schedule:
+    - cron: "17 9 * * 1"     # weekly, Monday 09:17 UTC
+  workflow_dispatch:
+    inputs:
+      max_per_provider:
+        description: models per provider
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+      MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --all-extras
+      - run: uv run freepick providers
+      - name: Build EV dataset and run all examples in parallel
+        run: |
+          uv run freepick init all --dir live
+          uv run freepick gen live/ev_charging.yaml --mode rules -n 30
+          uv run freepick run live/ev_charging.yaml live/health_intent.yaml live/text_to_sql.yaml \
+            --max-per-provider ${{ inputs.max_per_provider || '5' }} --out live-out --no-cache
+      - name: Summary
+        if: always()
+        run: cat live-out/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-eval
+          path: live-out/

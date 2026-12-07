@@ -1,0 +1,47 @@
+name: text-to-sql
+description: >-
+  Answer business questions with SQLite queries over a small shop schema. Graded by running
+  the model's SQL and comparing results with a reference query, so any correct query passes.
+system: |
+  Write ONE SQLite SELECT query that answers the question. Return only SQL, no explanation.
+  Schema:
+    customers(id, name, city, signup_date TEXT 'YYYY-MM-DD')
+    products(id, name, category, price REAL)
+    orders(id, customer_id, product_id, quantity, order_date TEXT 'YYYY-MM-DD', status 'shipped'|'pending'|'returned')
+  Revenue = quantity * price for orders that are not returned.
+params:
+  temperature: 0
+  max_tokens: 400
+grader:
+  type: python
+  fn: sql_grader.py:grade
+pass_threshold: 1.0
+examples:
+  - input: How many customers live in San Jose?
+    expected: SELECT COUNT(*) FROM customers WHERE city = 'San Jose'
+  - input: List product names in the footwear category, cheapest first
+    expected: SELECT name FROM products WHERE category = 'footwear' ORDER BY price ASC
+  - input: Total revenue
+    expected: SELECT SUM(o.quantity * p.price) FROM orders o JOIN products p ON p.id = o.product_id WHERE o.status != 'returned'
+  - input: Which customer has spent the most? Return the name only.
+    expected: >-
+      SELECT c.name FROM orders o JOIN products p ON p.id = o.product_id JOIN customers c ON c.id = o.customer_id
+      WHERE o.status != 'returned' GROUP BY c.id ORDER BY SUM(o.quantity * p.price) DESC LIMIT 1
+  - input: How many orders are still pending?
+    expected: SELECT COUNT(*) FROM orders WHERE status = 'pending'
+  - input: Revenue by category, highest first
+    expected: >-
+      SELECT p.category, SUM(o.quantity * p.price) AS revenue FROM orders o JOIN products p ON p.id = o.product_id
+      WHERE o.status != 'returned' GROUP BY p.category ORDER BY revenue DESC
+  - input: Customers who signed up in 2026 and have placed at least one order
+    expected: >-
+      SELECT DISTINCT c.name FROM customers c JOIN orders o ON o.customer_id = c.id WHERE c.signup_date >= '2026-01-01'
+  - input: Monthly number of orders in 2026 (YYYY-MM, count), oldest month first
+    expected: >-
+      SELECT substr(order_date, 1, 7) AS month, COUNT(*) FROM orders WHERE order_date LIKE '2026-%' GROUP BY month ORDER BY month
+  - input: Which products have never been returned?
+    expected: >-
+      SELECT name FROM products WHERE id NOT IN (SELECT product_id FROM orders WHERE status = 'returned')
+  - input: Average order quantity for energy gels
+    expected: >-
+      SELECT AVG(o.quantity) FROM orders o JOIN products p ON p.id = o.product_id WHERE p.name LIKE 'Energy Gel%'

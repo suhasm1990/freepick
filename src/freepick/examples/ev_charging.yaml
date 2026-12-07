@@ -1,0 +1,48 @@
+name: ev-charging
+description: >-
+  Decide whether a home Level 2 EV charger (ChargePoint style, 240 V) should charge, wait
+  or stop, and at how many amps, given live solar output (NetZero style), house load,
+  car state of charge, departure time and the utility rate period.
+system: |
+  You control a home EV charger (240 V, 6-32 A). Apply these rules IN ORDER and stop at the first match:
+  1. If car battery % >= target %: {"action":"stop","amps":0,"mode":"target_reached"}
+  2. Hours until departure = departure - now (wrap past midnight; 0 means 24 h).
+     Energy needed kWh = (target% - battery%) / 100 * 75.
+     Hours needed at full speed = energy needed / 7.68.
+     If hours needed >= hours until departure - 0.5: {"action":"charge","amps":32,"mode":"deadline"}
+  3. Solar surplus kW = solar - house load. If surplus >= 1.44:
+     amps = min(32, floor(surplus * 1000 / 240)) -> {"action":"charge","amps":<amps>,"mode":"solar"}
+  4. If rate period is off_peak: {"action":"charge","amps":32,"mode":"off_peak"}
+  5. Otherwise: {"action":"wait","amps":0,"mode":"wait"}
+  Reply with ONLY the JSON object, no explanation.
+params:
+  temperature: 0
+  max_tokens: 400
+grader:
+  type: json
+  fields: [action, amps, mode]
+  weights: {action: 2, amps: 1, mode: 1}
+  tolerance: {amps: 1}
+pass_threshold: 1.0
+gen:
+  seed: 7
+  label: ev_labeler.py:label
+  template: >-
+    Time now: {now}. Departure: {depart}. Solar production: {solar_kw} kW.
+    House load (excluding car): {house_kw} kW. Car battery: {car_soc}% (target {target_soc}%).
+    Electricity rate period: {rate_period}.
+  fields:
+    now: {type: time, min: "05:00", max: "23:45", step_min: 15}
+    depart: {type: time, min: "06:00", max: "21:00", step_min: 30}
+    solar_kw: {type: float, min: 0, max: 8, step: 0.1}
+    house_kw: {type: float, min: 0.3, max: 4, step: 0.1}
+    car_soc: {type: int, min: 10, max: 95}
+    target_soc: {choice: [80, 90]}
+    rate_period: {choice: [off_peak, partial_peak, peak]}
+  edge_cases:
+    - {car_soc: 80, target_soc: 80}
+    - {solar_kw: 2.84, house_kw: 1.4, car_soc: 60, target_soc: 80, now: "12:00", depart: "18:00", rate_period: peak}
+    - {solar_kw: 0, house_kw: 0.8, car_soc: 20, target_soc: 90, now: "23:00", depart: "06:00", rate_period: off_peak}
+    - {solar_kw: 6.5, house_kw: 0.5, car_soc: 30, target_soc: 80, now: "10:00", depart: "18:00", rate_period: peak}
+    - {solar_kw: 1.0, house_kw: 0.6, car_soc: 70, target_soc: 80, now: "14:00", depart: "20:00", rate_period: partial_peak}
+examples: []

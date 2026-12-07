@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --all-extras
+      - name: Ruff lint
+        run: uv run ruff check src tests
+      - name: Ruff format
+        run: uv run ruff format --check src tests
+
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        include:
+          - os: macos-latest
+            python: "3.15"
+          - os: windows-latest
+            python: "3.15"
+          - os: ubuntu-latest
+            python: "3.15t"     # free-threaded build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked --all-extras
+      - name: Unit + integration tests (coverage gate in pyproject)
+        run: uv run pytest -m "not selfeval" --cov=freepick --cov-report=term-missing --cov-fail-under=75
+
+  selfeval:
+    # The quality gate: freepick evaluates fake models of KNOWN quality on every
+    # bundled example. A change that breaks grading, scoring, ranking, fallback
+    # chains or data generation fails here, before it can be merged.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --all-extras
+      - name: Self-eval regression gate
+        run: uv run pytest -m selfeval -v
+
+  package:
+    # Proves the published artifact works for a brand-new user, not just in the repo.
+    runs-on: ubuntu-latest
+    needs: [lint]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build sdist + wheel
+        run: uv build
+      - name: Check metadata
+        run: uvx twine check dist/*
+      - name: Smoke test the wheel in a clean env
+        run: |
+          cd "$(mktemp -d)"
+          uv venv -q && uv pip install -q "$GITHUB_WORKSPACE"/dist/*.whl
+          uv run --no-project freepick --version
+          uv run --no-project freepick init all --dir ex
+          uv run --no-project freepick gen ex/ev_charging.yaml --mode rules -n 10
+          uv run --no-project python -c "import freepick, freepick.testing; print('import ok')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  all-green:
+    # Single required check for branch protection on main.
+    if: always()
+    needs: [lint, test, selfeval, package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to pass
+        run: |
+          [ "${{ needs.lint.result }}" = success ] && [ "${{ needs.test.result }}" = success ] \
+            && [ "${{ needs.selfeval.result }}" = success ] && [ "${{ needs.package.result }}" = success ]

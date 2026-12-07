@@ -1,0 +1,12 @@
+# Copy to freepick.yaml (git-ignored). Everything is optional: with no file,
+# freepick reads keys from env vars (OPENROUTER_API_KEY, NVIDIA_API_KEY, ...).
+providers:
+  openrouter:
+    keys: ["${OPENROUTER_API_KEY}", "${OPENROUTER_API_KEY_2}"]   # rotated on 429
+  nvidia: {rpm: 30}
+  mistral: {enabled: false}
+custom_providers:            # any OpenAI-compatible endpoint
+  - name: ollama
+    base_url: http://localhost:11434/v1
+    keys: [none]
+    rpm: 600
